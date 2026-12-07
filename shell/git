@@ -135,7 +135,7 @@ function git-get() {
 	fi
 
 	if [[ $# -eq 1 ]]; then
-		branch=$(git branch | tr -d " " | grep $1)
+		branch=$(git branch --format="%(refname:short)" | tr -d " " | grep $1)
 		if [[ -n $branch ]]; then
 			if [[ $(echo "$branch" | wc -l) -eq 1 ]]; then
 				git checkout $branch
