@@ -123,6 +123,7 @@ function git-archive-branch() {
 		fi
 	fi
 	git push --delete o $branch
+	git push --delete p $branch
 }
 
 function git-get() {
