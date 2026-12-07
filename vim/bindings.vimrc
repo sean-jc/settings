@@ -4,6 +4,7 @@ imap <C-t> Tested-by: Sean Christopherson <seanjc@google.com>
 imap <C-k> Acked-by: Sean Christopherson <seanjc@google.com>
 
 imap <C-p>a Cc: Aaron Lewis <aaronlewis@google.com>
+imap <C-p>c Reported-by: Chris Mason <mason@kernel.org>
 imap <C-p>d Cc: David Matlack <dmatlack@google.com>
 imap <C-p>e Reported-by: Stefan Teodorescu <fane@google.com>
 imap <C-p>f Do not wrap before the function name.  Linus has a nice explanation/rant on this[*].<CR><CR>[*] https://lore.kernel.org/all/CAHk-=wjoLAYG446ZNHfg=GhjSY6nFmuB_wA8fYd5iLBNXjo9Bw@mail.gmail.com<CR>
