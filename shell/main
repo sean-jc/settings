@@ -43,7 +43,12 @@ alias rf='refresh-shell'
 
 alias sk='sudo -sE'
 
-alias gcm='gcert -s -m kernel-development,corevirt-team-testing,platforms-regression --nossh_on_security_key && ssh-add $HOME/.ssh/id_local'
+
+if [[ $HOSTNAME =~ zagreus.*.com ]]; then
+	alias gcm='gcert --corpssh=false'
+else
+	alias gcm='ssh-add -D && gcert -s -m kernel-development,corevirt-team-testing,platforms-regression --nossh_on_security_key && ssh-add $HOME/.ssh/id_local'
+fi
 
 alias r=reup
 alias k=kapwing
