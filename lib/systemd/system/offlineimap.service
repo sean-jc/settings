@@ -5,7 +5,7 @@ Documentation=man:offlineimap(1)
 [Service]
 Type=oneshot
 User=seanjc
-ExecStart=/usr/bin/offlineimap -o -f "INBOX","Lists/todo","Lists/posted"
+ExecStart=/usr/bin/offlineimap -o -f "INBOX"
 
 [Install]
 WantedBy=mail.target
