@@ -42,7 +42,7 @@ function git-fixup-backport-metadata() {
 "$changelog
 
 Effort: kvm/backports
-Google-Bug-Id: b/$bug
+Google-Bug-Id: $bug
 Upstream-$version-SHA1: $commit
 
 $changeid
@@ -143,7 +143,7 @@ function git-backport-upstream() {
 	local commit=$2
 
 	if [[ $# -ne 2 ]]; then
-		printf "Usage for backporting: 'gbu <bug #> <commit>n"
+		printf "Usage for backporting: 'gbu <bug #> <commit>\n"
 		return 1
 	fi
 
