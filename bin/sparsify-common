@@ -13,6 +13,7 @@ include_early=(
 )
 
 exclude_late=(
+	"gbuild"
 	"Documentation"
 	"drivers"
 	"include/uapi/linux/netfilter"
