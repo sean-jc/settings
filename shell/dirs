@@ -44,6 +44,7 @@ alias bi='cd ~/build'
 alias kn='cd ~/build/kernel'
 alias qe='cd ~/build/qemu'
 alias tt='cd $(get-selftests-dir)'
+alias vv='cd $HOME/build/vulns'
 alias iq='cd ~/images/qemu'
 
 # Direct navigation to outbox directories (posted patches)
