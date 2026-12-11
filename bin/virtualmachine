@@ -108,10 +108,36 @@ if [[ -n $vfio ]]; then
 	net="$net -device vfio-pci,host=$vfio"
 fi
 
+if [[ -n $mb ]]; then
+	boot_mem="$mb""M"
+elif [[ -n $gb ]]; then
+	boot_mem="$gb""G"
+elif [[ "$qemu_bin" =~ "i386" || -n $fd || -n $m2 || -n $m1 ]]; then
+	boot_mem="1G"
+else
+	boot_mem="3G"
+fi
+
+if [[ -z $b || $b == "a" ]]; then
+	mem="-object memory-backend-ram"
+elif [[ $b == "f" ]]; then
+	mem="-object memory-backend-memfd,hugetlb=n,share=on"
+elif [[ $b == "2m" ]]; then
+	mem="-object memory-backend-memfd,hugetlb=y,hugetlbsize=2M,share=on"
+elif [[ $b == "1g" ]]; then
+	mem="-object memory-backend-memfd,hugetlb=y,hugetlbsize=1G,share=on"
+else
+	die "Unknown memory backend '$b': options are a=anonymous, f=memfd, 2m=hugetlb2m, 1g=hugetlb1g\n"
+fi
+
+# Use mem0 for the main/boot memory (it's not a "hotplugged" dimm).
 slots=0
+mem="-m $boot_mem,slots=$slots,maxmem=256G $mem,size=$boot_mem,id=mem0"
+
+# Additional memory that can come from a different backend.
 if [[ -n $fd ]]; then
 	slots=$((slots+1))
-	mem="-object memory-backend-memfd,hugetlb=n,id=mem$slots,size=$fd""G -device pc-dimm,id=dimm$slots,memdev=mem$slots"
+	mem="-object memory-backend-memfd,hugetlb=n,id=mem$slots,size=$fd""G,share=on -device pc-dimm,id=dimm$slots,memdev=mem$slots"
 fi
 if [[ -n $m2 ]]; then
 	slots=$((slots+1))
@@ -128,19 +154,7 @@ if [[ -n $epc ]]; then
 	done
 fi
 
-if [[ -n $mb ]]; then
-	boot_mem="$mb""M"
-elif [[ -n $gb ]]; then
-	boot_mem="$gb""G"
-elif [[ "$qemu_bin" =~ "i386" || -n $fd || -n $m2 || -n $m1 ]]; then
-	boot_mem="1G"
-else
-	boot_mem="3G"
-fi
-mem="-m $boot_mem,slots=$slots,maxmem=256G $mem"
-echo "$mem"
-
-machine="-enable-kvm -smp $cpus,sockets=1 -machine q35,accel=kvm,pit=off,hpet=off"
+machine="-enable-kvm -smp $cpus,sockets=1 -machine q35,accel=kvm,pit=off,hpet=off,memory-backend=mem0"
 if [[ -n $mach ]]; then
 	machine="$machine,$mach"
 fi
