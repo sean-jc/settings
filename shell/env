@@ -58,6 +58,7 @@ case $- in
 esac
 
 export EDITOR=vim
+export GPG_TTY=$(tty)
 
 # set a fancy prompt (non-color, unless we know we "want" color)
 case "$TERM" in
