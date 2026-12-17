@@ -74,7 +74,8 @@ function is-dev-vm() {
 alias ee='exit'
 
 # clear
-alias c='clear'
+alias c='clear -x'
+alias ch='clear'
 alias cls='c;ls'
 alias cll='c;ll'
 
