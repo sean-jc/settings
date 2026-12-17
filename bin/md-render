@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Streaming terminal Markdown renderer with ANSI styling and syntax highlighting."""
+
+import argparse
+import re
+import sys
+
+try:
+    from pygments import highlight
+    from pygments.formatters import Terminal256Formatter
+    from pygments.lexers import TextLexer, get_lexer_by_name
+    from pygments.util import ClassNotFound
+
+    HAS_PYGMENTS = True
+except ImportError:
+    HAS_PYGMENTS = False
+
+RESET = "\x1b[0m"
+BOLD = "\x1b[1m"
+DIM = "\x1b[2m"
+ITALIC = "\x1b[3m"
+
+H1_STYLE = "\x1b[1;96m"        # bold bright cyan
+H2_STYLE = "\x1b[1;93m"        # bold bright yellow
+H3_STYLE = "\x1b[1;94m"        # bold bright blue
+H4_STYLE = "\x1b[1;95m"        # bold bright magenta
+BOLD_STYLE = "\x1b[1;97m"      # bold bright white
+ITALIC_STYLE = "\x1b[3;37m"    # italic light gray
+CODE_STYLE = "\x1b[38;5;215m"  # warm orange (inline code)
+BULLET_STYLE = "\x1b[36m"      # cyan bullet
+QUOTE_STYLE = "\x1b[2;37m"     # dim gray quote
+RULE_STYLE = "\x1b[2;90m"      # dim horizontal rule
+FENCE_STYLE = "\x1b[2;90m"     # dim code fence border
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def visible_len(text: str) -> int:
+    return len(ANSI_RE.sub("", text))
+
+
+def style_inline(text: str) -> str:
+    """Apply ANSI styling to inline code, bold, and italics."""
+    # Protect inline code spans first so * or _ inside code aren't styled.
+    placeholders: list[str] = []
+
+    def stash_code(match: re.Match) -> str:
+        idx = len(placeholders)
+        placeholders.append(f"{CODE_STYLE}{match.group(1)}{RESET}")
+        return f"\x00CODE{idx}\x00"
+
+    text = re.sub(r"`([^`]+)`", stash_code, text)
+    # Bold + italic (***...***)
+    text = re.sub(r"\*\*\*([^*]+?)\*\*\*", rf"{BOLD}{ITALIC}\1{RESET}", text)
+    # Bold (**...**)
+    text = re.sub(r"\*\*([^*]+?)\*\*", rf"{BOLD_STYLE}\1{RESET}", text)
+    # Italic (*...*) — avoid matching list bullets or stray asterisks
+    text = re.sub(r"(?<!\*)\*([^*\s][^*]*?[^*\s]|[^*\s])\*(?!\*)", rf"{ITALIC_STYLE}\1{RESET}", text)
+
+    for idx, replacement in enumerate(placeholders):
+        text = text.replace(f"\x00CODE{idx}\x00", replacement)
+    return text
+
+
+def wrap_ansi(text: str, width: int, initial_indent: str = "", subsequent_indent: str = "") -> list[str]:
+    """Wrap a string containing ANSI SGR codes to `width` visible columns."""
+    words = text.split(" ")
+    lines: list[str] = []
+    cur = initial_indent
+    cur_len = visible_len(initial_indent)
+    active_sgr = ""
+
+    for word in words:
+        wlen = visible_len(word)
+        if cur_len > visible_len(initial_indent if not lines else subsequent_indent):
+            if cur_len + 1 + wlen > width:
+                lines.append(cur + (RESET if active_sgr else ""))
+                cur = subsequent_indent + active_sgr + word
+                cur_len = visible_len(subsequent_indent) + wlen
+            else:
+                cur += " " + word
+                cur_len += 1 + wlen
+        else:
+            cur += word
+            cur_len += wlen
+
+        for seq in ANSI_RE.findall(word):
+            active_sgr = "" if seq == RESET else seq
+
+    lines.append(cur + (RESET if active_sgr else ""))
+    return lines
+
+
+def highlight_code(code: str, lang: str) -> str:
+    """Syntax-highlight a fenced code block (Pygments if available, else basic diff)."""
+    if HAS_PYGMENTS:
+        try:
+            lexer = get_lexer_by_name(lang) if lang else TextLexer()
+        except ClassNotFound:
+            lexer = TextLexer()
+
+        formatter = None
+        for style in ("one-dark", "monokai", "default"):
+            try:
+                formatter = Terminal256Formatter(style=style)
+                break
+            except ClassNotFound:
+                continue
+        if formatter is None:
+            formatter = Terminal256Formatter()
+
+        return highlight(code, lexer, formatter).rstrip("\n")
+
+    # Fallback without Pygments: basic diff coloring + warm code tint
+    out: list[str] = []
+    for line in code.splitlines():
+        if lang == "diff" or line.startswith(("+++", "---", "@@")):
+            if line.startswith("@@"):
+                out.append(f"\x1b[36m{line}{RESET}")
+            elif line.startswith("+"):
+                out.append(f"\x1b[32m{line}{RESET}")
+            elif line.startswith("-"):
+                out.append(f"\x1b[31m{line}{RESET}")
+            else:
+                out.append(line)
+        else:
+            out.append(f"{CODE_STYLE}{line}{RESET}")
+    return "\n".join(out)
+
+
+def render_stream(stream, width: int) -> None:
+    in_code = False
+    code_lang = ""
+    code_buf: list[str] = []
+    section_indent = ""
+
+    # Pending text block (paragraph, list item, or blockquote) so hard-wrapped
+    # continuation lines are joined before inline styling and re-wrapping.
+    pending_initial = ""
+    pending_subsequent = ""
+    pending_parts: list[str] = []
+
+    def emit(line: str) -> None:
+        sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+
+    def flush_pending() -> None:
+        nonlocal pending_initial, pending_subsequent, pending_parts
+        if not pending_parts:
+            return
+        joined = " ".join(pending_parts)
+        for wline in wrap_ansi(style_inline(joined), width, pending_initial, pending_subsequent):
+            emit(wline)
+        pending_initial = ""
+        pending_subsequent = ""
+        pending_parts = []
+
+    for raw in stream:
+        line = raw.rstrip("\r\n")
+
+        # Fenced code block start/end
+        fence_match = re.match(r"^\s*```(\S*)\s*$", line)
+        if fence_match:
+            flush_pending()
+            if not in_code:
+                in_code = True
+                code_lang = fence_match.group(1)
+                code_buf = []
+            else:
+                highlighted = highlight_code("\n".join(code_buf), code_lang)
+                for hline in highlighted.splitlines():
+                    emit(f"{section_indent}  {FENCE_STYLE}│{RESET} {hline}")
+                in_code = False
+                code_lang = ""
+                code_buf = []
+            continue
+
+        if in_code:
+            code_buf.append(line)
+            continue
+
+        # Blank line
+        if not line.strip():
+            flush_pending()
+            emit("")
+            continue
+
+        # Horizontal rule
+        if re.match(r"^\s*([-*_])\s*\1\s*\1[\s\1]*$", line):
+            flush_pending()
+            emit(f"{RULE_STYLE}{'─' * width}{RESET}")
+            continue
+
+        # Headings (leave unwrapped so commit/patch subjects stay on one line)
+        heading_match = re.match(r"^(#{1,4})\s+(.*)$", line)
+        if heading_match:
+            flush_pending()
+            level = len(heading_match.group(1))
+            title = heading_match.group(2).strip()
+            style = {1: H1_STYLE, 2: H2_STYLE, 3: H3_STYLE, 4: H4_STYLE}[level]
+            emit(f"{style}{title}{RESET}")
+            section_indent = "  "
+            continue
+
+        # Blockquote
+        quote_match = re.match(r"^(\s*)>\s?(.*)$", line)
+        if quote_match:
+            flush_pending()
+            indent = section_indent + quote_match.group(1)
+            prefix = f"{indent}{QUOTE_STYLE}│ {RESET}"
+            pending_initial = prefix
+            pending_subsequent = prefix
+            pending_parts = [quote_match.group(2).strip()]
+            continue
+
+        # Bullet / numbered list
+        list_match = re.match(r"^(\s*)([-*+]|\d+\.)\s+(.*)$", line)
+        if list_match:
+            flush_pending()
+            indent, marker, body = list_match.groups()
+            styled_marker = "•" if marker in ("-", "*", "+") else marker
+            full_indent = section_indent + indent
+            pending_initial = f"{full_indent}{BULLET_STYLE}{styled_marker}{RESET} "
+            pending_subsequent = " " * (len(full_indent) + len(styled_marker) + 1)
+            pending_parts = [body.strip()]
+            continue
+
+        # Continuation line of an open bullet/blockquote/paragraph, or new paragraph
+        if pending_parts:
+            pending_parts.append(line.strip())
+        else:
+            pending_initial = section_indent
+            pending_subsequent = section_indent
+            pending_parts = [line.strip()]
+
+    flush_pending()
+
+    # Flush unclosed code fence if stream ended mid-block
+    if in_code and code_buf:
+        highlighted = highlight_code("\n".join(code_buf), code_lang)
+        for hline in highlighted.splitlines():
+            emit(f"{section_indent}  {FENCE_STYLE}│{RESET} {hline}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Render Markdown to ANSI terminal output.")
+    parser.add_argument("-w", "--width", type=int, default=80, help="Wrap width in columns (default: 80)")
+    args = parser.parse_args()
+    try:
+        render_stream(sys.stdin, args.width)
+    except BrokenPipeError:
+        pass
+
+
+if __name__ == "__main__":
+    main()

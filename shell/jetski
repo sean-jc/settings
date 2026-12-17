@@ -1,0 +1,80 @@
+CPJ_LAST="${XDG_CACHE_HOME:-$HOME/.cache}/cpj.last"
+
+function jetski-pipe() {
+	local cli="/google/bin/releases/jetski-devs/tools/cli"
+
+	if [[ $HOSTDISPLAY == "@zag" ]]; then
+		"$cli" "$@"
+	else
+		local cmd="$cli"
+		local arg
+		for arg in "$@"; do
+			cmd+=" $(printf '%q' "$arg")"
+		done
+		ssh -T z "$cmd"
+	fi
+}
+
+function cpj-render() {
+	python3 "$SETTINGS/bin/md-render" -w 80
+}
+
+function check-patch-jetski() {
+	local nr=1
+	local fast=0
+	local arg
+
+	for arg in "$@"; do
+		case "$arg" in
+		-f|--fast)
+			fast=1
+			;;
+		*)
+			nr=$arg
+			;;
+		esac
+	done
+
+	local patches
+	patches=$(git format-patch --stdout "HEAD~$nr"..HEAD) || return 1
+	if [[ -z $patches ]]; then
+		printf "No patches found in HEAD~%s..HEAD\n" "$nr" >&2
+		return 1
+	fi
+
+	mkdir -p "${CPJ_LAST%/*}"
+
+	local -a jetski_args
+	local prompt
+	if [[ $fast -eq 1 ]]; then
+		jetski_args=(--model gemini-flash-next)
+		prompt=$'Review the following Linux kernel patch(es) for:\n'
+		prompt+=$'- Spelling and grammar in commit messages, comments, and identifiers\n'
+		prompt+=$'- Commit message vs. diff consistency\n'
+		prompt+=$'Do not read external files or run tools; review only the patch text below.\n'
+	else
+		jetski_args=()
+		prompt=$'Review the following Linux kernel patch(es) like checkpatch.pl plus a sharp reviewer:\n'
+		prompt+=$'- Spelling and grammar in commit messages, comments, and identifiers\n'
+		prompt+=$'- Commit message vs. diff consistency and context/logic errors\n'
+	fi
+	prompt+=$'Format as concise Markdown: use "## <commit subject>" per commit, '
+	prompt+=$'bullet points with "**<Category/Subject>:**" for each finding, and '
+	prompt+=$'language-tagged fenced code blocks (e.g. ```c or ```diff) for code snippets. '
+	prompt+=$'Say "LGTM" if there are no issues.'
+
+	{
+		printf '%s\n\n%s\n' "$prompt" "$patches"
+	} | jetski-pipe "${jetski_args[@]}" | tee "$CPJ_LAST" | cpj-render
+}
+alias cpj='check-patch-jetski'
+alias cpjf='check-patch-jetski --fast'
+
+function check-patch-jetski-last() {
+	if [[ ! -f $CPJ_LAST ]]; then
+		printf "No saved output at %s\n" "$CPJ_LAST" >&2
+		return 1
+	fi
+	cpj-render < "$CPJ_LAST" | less -FXR
+}
+alias cpjl='check-patch-jetski-last'

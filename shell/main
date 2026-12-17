@@ -13,6 +13,7 @@
 . $SETTINGS/shell/git
 . $SETTINGS/shell/gnome
 . $SETTINGS/shell/go
+. $SETTINGS/shell/jetski
 . $SETTINGS/shell/kernel
 . $SETTINGS/shell/kokonut
 . $SETTINGS/shell/make-boot
