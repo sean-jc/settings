@@ -170,6 +170,33 @@ function run-one-selftest() {
 	return $ret
 }
 
+function kill-process-tree() {
+	local sig=$1
+	local root=$2
+	local pgid
+
+	kill -0 "$root" 2>/dev/null || return
+
+	pgid=$(ps -o pgid= -p "$root" 2>/dev/null | tr -d ' ')
+	if [[ -n $pgid && $pgid == "$root" ]]; then
+		kill -"$sig" -- "-$pgid" 2>/dev/null
+		return
+	fi
+
+	local queue=("$root")
+	local targets=()
+	local cur child
+	while [[ ${#queue[@]} -gt 0 ]]; do
+		cur=${queue[0]}
+		queue=("${queue[@]:1}")
+		targets+=("$cur")
+		for child in $(pgrep -P "$cur" 2>/dev/null); do
+			queue+=("$child")
+		done
+	done
+	kill -"$sig" "${targets[@]}" 2>/dev/null
+}
+
 function run-selftests-parallelized() {
 	local RED='\033[1;31m' # Bold Red
 	local GREEN='\e[0;32m' # Bold Green
@@ -184,20 +211,53 @@ function run-selftests-parallelized() {
 	probe-modules qemu
 
 	local pids=()
+	local interrupted=0
+	local cleanup_selftests='
+		interrupted=1
+		printf "\n${RED}Interrupted, killing running selftests...${NOF}\n"
+		local p alive=0
+		for p in "${pids[@]}"; do
+			kill-process-tree TERM "$p"
+		done
+		for p in "${pids[@]}"; do
+			if kill -0 "$p" 2>/dev/null; then
+				alive=1
+				break
+			fi
+		done
+		if [[ $alive -ne 0 ]]; then
+			sleep 0.2
+			for p in "${pids[@]}"; do
+				kill-process-tree KILL "$p"
+			done
+		fi
+		wait "${pids[@]}" 2>/dev/null
+	'
+	trap "$cleanup_selftests" INT TERM
+
 	for i in "${tests[@]}"; do
+		if [[ $interrupted -ne 0 ]]; then
+			break
+		fi
 		local test=$(basename $i)
 		run-one-selftest $i "$HOME/logs/$test.$1.log" &
 		pids+=($!)
 	done
 
 	for i in "${!pids[@]}"; do
+		if [[ $interrupted -ne 0 ]]; then
+			break
+		fi
 		local test=$(basename ${tests[$i]})
 		local pid=${pids[$i]}
 
 		printf "Waiting for '$test', PID '$pid'\n"
 		wait $pid 2>/dev/null
-
 		ret=$?
+
+		if [[ $interrupted -ne 0 ]]; then
+			break
+		fi
 		if [[ $ret -ne 0 ]]; then
 			if [[ $ret -eq 4 ]]; then
 				printf "${BROWN}SKIPPED ${cyan}$test${NOF} "
@@ -210,6 +270,12 @@ function run-selftests-parallelized() {
 			fi
 		fi
 	done
+
+	trap - INT TERM
+	if [[ $interrupted -ne 0 ]]; then
+		kill -INT $$
+		return 130
+	fi
 }
 
 function run-selftests-parallelized-current() {
